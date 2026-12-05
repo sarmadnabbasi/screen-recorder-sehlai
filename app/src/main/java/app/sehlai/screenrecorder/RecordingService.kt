@@ -1,13 +1,74 @@
 package app.sehlai.screenrecorder
 
-import android.app.Service
+import android.app.*
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjectionManager
 import android.os.IBinder
 
-/**
- * Foreground service (type mediaProjection) that will own MediaProjection + MediaRecorder.
- * TODO: build notification, start projection, encode to local storage.
- */
+/** Foreground service (type mediaProjection) that owns the active [Recorder]. */
 class RecordingService : Service() {
+    private var recorder: Recorder? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopRecording(); return START_NOT_STICKY
+        }
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val data: Intent? = intent?.getParcelableExtra(EXTRA_DATA)
+        if (data == null || recorder != null) return START_NOT_STICKY
+        val audio = AudioSource.valueOf(intent.getStringExtra(EXTRA_AUDIO) ?: AudioSource.NONE.name)
+
+        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = mpm.getMediaProjection(resultCode, data)
+        val m = resources.displayMetrics
+        val w = (m.widthPixels / 2) * 2
+        val h = (m.heightPixels / 2) * 2
+        recorder = Recorder(contentResolver, projection, audio, w, h, m.densityDpi).also {
+            try { it.start() } catch (e: Exception) { recorder = null; stopSelf() }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun stopRecording() {
+        recorder?.stop(); recorder = null
+        stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
+    }
+
+    override fun onDestroy() { recorder?.stop(); recorder = null; super.onDestroy() }
+
+    private fun notification(): Notification {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 0,
+            Intent(this, RecordingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.presence_video_online)
+            .setContentTitle("Recording screen")
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+    }
+
+    companion object {
+        const val ACTION_STOP = "app.sehlai.screenrecorder.STOP"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_DATA = "data"
+        const val EXTRA_AUDIO = "audio"
+        private const val CHANNEL = "recording"
+
+        fun start(ctx: Context, resultCode: Int, data: Intent, audio: AudioSource) {
+            ctx.startForegroundService(Intent(ctx, RecordingService::class.java)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_DATA, data)
+                .putExtra(EXTRA_AUDIO, audio.name))
+        }
+    }
 }
