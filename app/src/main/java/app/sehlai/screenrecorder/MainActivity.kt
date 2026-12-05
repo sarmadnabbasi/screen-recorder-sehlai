@@ -11,6 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -99,6 +102,15 @@ fun SceneScreen() {
             update(scenes + Scene(id, "Scene $id"))
         }, Modifier.fillMaxWidth()) { Text("New scene") }
         Button(onClick = { record() }, Modifier.fillMaxWidth()) { Text("Start recording") }
+        var log by remember { mutableStateOf(DebugLog.read()) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Debug log", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { log = DebugLog.read() }) { Text("Refresh") }
+            TextButton(onClick = { DebugLog.clear(); log = "" }) { Text("Clear") }
+        }
+        SelectionContainer(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState())) {
+            Text(log.ifEmpty { "(empty)" }, style = MaterialTheme.typography.bodySmall)
+        }
         Text("Stop from the notification. Videos save to Movies/ScreenRecorderSehlAI.",
             style = MaterialTheme.typography.bodySmall)
     }

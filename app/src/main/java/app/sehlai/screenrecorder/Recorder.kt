@@ -41,6 +41,7 @@ class Recorder(
     private var videoThread: Thread? = null
     private var audioThread: Thread? = null
 
+    @Volatile private var firstFrame = false
     @Volatile private var audioOk = true
     private val wantsAudio get() = audio != AudioSource.NONE && audioOk
 
@@ -72,7 +73,7 @@ class Recorder(
 
         val vf = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 8_000_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
             setInteger(MediaFormat.KEY_FRAME_RATE, 30)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
         }
@@ -88,10 +89,16 @@ class Recorder(
 
         baseUs = System.nanoTime() / 1000
         running = true
-        videoThread = Thread({ drainVideo() }, "video-drain").also { it.start() }
+        DebugLog.log("recorder started ${width}x$height audio=$audio")
+        videoThread = Thread({
+            try { drainVideo() } catch (e: Throwable) {
+                DebugLog.error("video drain", e); onError("Video encoding failed: ${e.message}")
+            }
+        }, "video-drain").also { it.start() }
         if (wantsAudio) {
             audioThread = Thread({
-                try { runAudio() } catch (e: Exception) {
+                try { runAudio() } catch (e: Throwable) {
+                    DebugLog.error("audio", e)
                     audioOk = false
                     onError("Audio capture failed (${e.message}); recording video only")
                     maybeStartMuxer()
@@ -119,12 +126,14 @@ class Recorder(
             resolver.update(it, done, null, null)
         }
         projection.stop()
+        DebugLog.log("recorder stopped cleanly")
     }
 
     private fun maybeStartMuxer() = synchronized(lock) {
         if (muxerStarted) return
         if (videoTrack < 0 || (wantsAudio && audioTrack < 0)) return
         muxer!!.start(); muxerStarted = true
+        DebugLog.log("muxer started")
     }
 
     private fun write(track: Int, buf: java.nio.ByteBuffer, info: MediaCodec.BufferInfo) =
@@ -142,6 +151,7 @@ class Recorder(
                 i >= 0 -> {
                     val buf = videoCodec.getOutputBuffer(i)!!
                     if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        if (!firstFrame) { firstFrame = true; DebugLog.log("first video frame") }
                         info.presentationTimeUs = (info.presentationTimeUs - baseUs).coerceAtLeast(0)
                         write(videoTrack, buf, info)
                     }
