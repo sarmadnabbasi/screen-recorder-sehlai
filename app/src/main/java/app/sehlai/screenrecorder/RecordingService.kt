@@ -4,12 +4,19 @@ import android.app.*
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import android.os.IBinder
 
 /** Foreground service (type mediaProjection) that owns the active [Recorder]. */
 class RecordingService : Service() {
     private var recorder: Recorder? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    private fun toast(msg: String) = main.post { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -29,14 +36,24 @@ class RecordingService : Service() {
         val m = resources.displayMetrics
         val w = (m.widthPixels / 2) * 2
         val h = (m.heightPixels / 2) * 2
-        recorder = Recorder(contentResolver, projection, audio, w, h, m.densityDpi).also {
-            try { it.start() } catch (e: Exception) { recorder = null; stopSelf() }
+        // Android 14+ requires a callback to be registered before creating the VirtualDisplay.
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { main.post { stopRecording() } }
+        }, main)
+        val r = Recorder(contentResolver, projection, audio, w, h, m.densityDpi) { msg -> toast(msg) }
+        try {
+            r.start(); recorder = r
+        } catch (e: Exception) {
+            projection.stop()
+            toast("Recording failed: ${e.message ?: e.javaClass.simpleName}")
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         }
         return START_NOT_STICKY
     }
 
     private fun stopRecording() {
         recorder?.stop(); recorder = null
+        toast("Recording saved to Movies/ScreenRecorderSehlAI")
         stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
     }
 

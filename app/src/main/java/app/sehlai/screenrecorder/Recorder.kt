@@ -23,6 +23,7 @@ class Recorder(
     private val width: Int,
     private val height: Int,
     private val dpi: Int,
+    private val onError: (String) -> Unit = {},
 ) {
     private val lock = Object()
     private var muxer: MediaMuxer? = null
@@ -40,10 +41,25 @@ class Recorder(
     private var videoThread: Thread? = null
     private var audioThread: Thread? = null
 
-    private val wantsAudio get() = audio != AudioSource.NONE
+    @Volatile private var audioOk = true
+    private val wantsAudio get() = audio != AudioSource.NONE && audioOk
+
+    fun start() {
+        try { startInternal() } catch (e: Exception) {
+            cleanupFailedStart(); throw e
+        }
+    }
+
+    private fun cleanupFailedStart() {
+        runCatching { display?.release() }
+        runCatching { videoCodec.release() }
+        runCatching { muxer?.release() }
+        runCatching { pfd?.close() }
+        uri?.let { runCatching { resolver.delete(it, null, null) } }
+    }
 
     @SuppressLint("MissingPermission")
-    fun start() {
+    private fun startInternal() {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "ScreenRec_${System.currentTimeMillis()}.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -74,7 +90,13 @@ class Recorder(
         running = true
         videoThread = Thread({ drainVideo() }, "video-drain").also { it.start() }
         if (wantsAudio) {
-            audioThread = Thread({ runAudio() }, "audio-capture").also { it.start() }
+            audioThread = Thread({
+                try { runAudio() } catch (e: Exception) {
+                    audioOk = false
+                    onError("Audio capture failed (${e.message}); recording video only")
+                    maybeStartMuxer()
+                }
+            }, "audio-capture").also { it.start() }
         }
     }
 
